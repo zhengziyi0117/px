@@ -384,7 +384,7 @@ resolve the newest release from PyPI.
   `install_released_pymcurl` (`uv pip install --no-cache
   --reinstall-package pymcurl` of the `pyproject.toml` minimum from PyPI,
   ignoring the wheels directory) so no cache can supply a same-version
-  wheel. Both cache directories are mounted
+  wheel. The macOS fork pins that release for its event-loop driver. Both cache directories are mounted
   into the glibc and Alpine containers, so they survive ephemeral runners
   without mixing architectures or compiler environments.
   Every job bundles the newest CPython 3.14 patch available to its own build

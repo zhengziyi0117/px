@@ -424,7 +424,7 @@ Px depends on the following Python packages:
 - [keyring](https://pypi.org/project/keyring/)
 - [keyrings.alt](https://pypi.org/project/keyrings.alt/)
 - [netaddr](https://pypi.org/project/netaddr/)
-- [pymcurl](https://pypi.org/project/pymcurl/) 8.23.0.4 or newer
+- [pymcurl](https://pypi.org/project/pymcurl/) 8.23.0.4 on macOS, 8.23.0.4 or newer elsewhere
 - [psutil](https://pypi.org/project/psutil/)
 - [pyspnego](https://pypi.org/project/pyspnego/)
 - [python-dotenv](https://pypi.org/project/python-dotenv/)
@@ -437,8 +437,9 @@ Px depends on the following Python packages:
   any size work through NTLM/Negotiate proxies on the first request. This needs
   pymcurl 8.23.0.3. A client that uploads slowly or stalls mid-body does not
   delay other requests on the same worker (the transfer pauses; needs
-  pymcurl pause/resume support), but it keeps
-  one worker thread (`--threads`) until it finishes or times out. A body cannot be resent, so:
+  pymcurl pause/resume support). On macOS, ordinary transfers wait on the
+  event loop. Easy transfers used for connection-bound authentication, and
+  transfers on other platforms, use one worker thread until completion. A body cannot be resent, so:
   - the first upload per worker to an upstream proxy whose authentication
     method is not known yet (`--auth=ANY`, `NONEGOTIATE` or `ONLY*`) pays one
     extra probe connection, sent with `Expect: 100-continue` so the proxy

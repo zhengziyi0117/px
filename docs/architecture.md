@@ -28,10 +28,13 @@ scaling via `--workers`):
    as the global policy. Additional worker processes can be
    spawned with `--workers` on all platforms but the default is 1 since the
    async event loop handles concurrency efficiently.
-2. **Thread pool** (`--threads`, default 32) — blocking `mcurl.do()` calls are
-   dispatched to a `ThreadPoolExecutor` via `asyncio.to_thread()`. Threads are
-   held only for the duration of the upstream request, not the full connection
-   or tunnel lifetime.
+2. **Upstream transfers** — on macOS, each worker registers libcurl's multi
+   socket interests, timeout and upload-resume socket with its asyncio loop.
+   A pending HTTP response or CONNECT handshake holds a future. Socket or
+   timer events advance the shared multi handle. Connection-bound easy
+   transfers use a separate pool capped by `--threads`, leaving the default
+   executor available for routing. Other platforms run `mcurl.do()` on the
+   default executor until the upstream request completes.
 3. **Connection handling** — each TCP connection is handled by a
    `ConnectionHandler` coroutine. HTTP parsing uses `h11` to read requests from
    the client.
@@ -51,7 +54,7 @@ Client ─── HTTP request ──► ConnectionHandler._handle_request()
                     │ mcurl.Curl         │
                     │  set_auth()        │
                     │  set_proxy()       │
-                    │  asyncio.to_thread │
+                    │  transfers.do()    │
                     └─────────┬──────────┘
                               │
                          Response ◄── Upstream proxy / direct
@@ -80,6 +83,7 @@ socket sharing or duplication between processes.
 | File | Responsibility |
 |------|----------------|
 | `px/main.py` | Entry point, multiprocessing, async server setup, `--test` logic (including paced/retried httpbin body echoes and separate rate-limit results) |
+| `px/transfers.py` | macOS event-loop integration with pymcurl 8.23.0.4 and threaded transfer dispatch for other platforms |
 | `px/handler.py` | `ConnectionHandler` — h11 HTTP parsing, request handling, client auth, curl integration, CONNECT tunnel relay, spnego monkey-patching |
 | `px/config.py` | `State` singleton, CLI/env/INI/dotenv parsing, proxy reload, `quit`/`restart` actions |
 | `px/wproxy.py` | `Wproxy` — proxy discovery from config, environment, Windows Internet Options, PAC |
@@ -144,9 +148,10 @@ for each request to avoid state conflicts.
    (or `Transfer-Encoding: chunked` for an unknown length) is passed to
    `set_headers()` unchanged so mcurl frames the upstream body.
 4. **Streaming** — for plain HTTP, a `BridgeWriter` forwards curl response data
-   from the thread pool to the asyncio transport via `call_soon_threadsafe`.
+   to the asyncio transport. Callbacks already on the loop write directly, and
+   callbacks on transfer threads use `call_soon_threadsafe`.
    CONNECT tunnelling uses zero-thread bidirectional relays: `TunnelRelay`
-   (FD watchers) on Linux, `_async_tunnel_relay` (StreamReader/Writer +
+   (FD watchers) on Linux and macOS, `_async_tunnel_relay` (StreamReader/Writer +
    IOCP) on Windows. For `--auth=NONE` pass-through, the configured curl
    mode identifies the upstream-proxy tunnel; `CURLINFO_USED_PROXY` is not
    used because connect-only transfers can report no proxy after returning
@@ -261,8 +266,7 @@ level (line 57) is intentionally after the monkey-patch and is suppressed via
 `E402` in ruff.
 
 `_get_credential` and the Digest/Basic auth checks run `get_client_password()`
-synchronously on the event loop thread (unlike `mcurl.do` and DNS lookups,
-which run via `asyncio.to_thread`), because pyspnego invokes the credential
+synchronously on the event loop thread (DNS lookups run on an executor), because pyspnego invokes the credential
 callback from inside its own synchronous `step()`. `get_client_password()`
 caches each username's result after the first successful lookup so a slow or
 contended keyring backend is only ever hit once per username, not once per
@@ -293,10 +297,9 @@ once a request on that client connection carries `Authorization: NTLM` or
 handshake. `Curl.reset()` clears `is_easy` but keeps the easy handle and its
 connection, so the next request on the client connection reuses it
 (`tests/test_direct_ntlm.py` asserts this). Other DIRECT traffic stays on the
-multi pool. The thread cost is the same either way: every transfer runs
-`mcurl.do()` in a worker thread (`--threads`, default 32) until it completes;
-an easy transfer additionally reads its request body in blocking mode (see
-above), so a stalled client blocks only its own thread. Zero-length
+multi pool. An easy transfer occupies a worker thread and reads its request
+body in blocking mode. On macOS, only easy transfers occupy a transfer
+thread. Multi transfers wait for socket readiness on the event loop. Zero-length
 POST/PUT/PATCH requests set `CURLOPT_KEEP_SENDING_ON_ERROR` for DIRECT targets
 and `--auth=NONE` proxying, so libcurl keeps the connection across the 401/407
 handshake leg.
@@ -462,7 +465,6 @@ response is aborted by libcurl instead of blocking a worker thread.
 ### Design goals
 
 - **Zero additional threads** — tunnels must not consume thread pool slots.
-  The thread pool is reserved for `mcurl.do()` calls only.
 - **High concurrency** — hundreds of simultaneous tunnels must coexist on a
   single event loop without degrading performance.
 - **Bounded resources** — thread count and memory must stay roughly constant
@@ -523,8 +525,8 @@ notes on Windows IOCP and socket duplication challenges.
 ```
 _handle_request()
   │
-  ├─ asyncio.to_thread(STATE.mcurl.do, curl)   ← thread pool slot
-  │     └─ Thread released after do() returns
+  ├─ await STATE.transfers.do(curl)
+  │     └─ macOS multi transfers await libcurl socket and timer events
   │
   └─ _handle_connect_tunnel()
        ├─ Send "200 Connection established" to client (normal/direct mode);

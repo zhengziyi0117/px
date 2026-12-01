@@ -175,22 +175,17 @@ REWIND_MESSAGE = (
 
 
 class BridgeWriter:
-    """Thread-safe writer that forwards data from the mcurl thread to the asyncio transport.
+    """Forward full response chunks on the transport's event loop."""
 
-    mcurl callbacks call write() from the thread pool. Each call schedules a
-    transport.write() on the event loop via call_soon_threadsafe, preserving
-    ordering and streaming.
-    """
-
-    def __init__(self, loop, transport):
-        self._loop = loop
+    def __init__(self, loop, transport, *, on_loop=False):
         self._transport = transport
+        self._write = transport.write if on_loop else functools.partial(loop.call_soon_threadsafe, transport.write)
         self._closed = False
 
     def write(self, data):
         if self._closed or self._transport.is_closing():
             return 0
-        self._loop.call_soon_threadsafe(self._transport.write, bytes(data))
+        self._write(bytes(data))
         return len(data)
 
     def flush(self):
@@ -203,8 +198,8 @@ class BridgeWriter:
 class HeaderBridgeWriter(BridgeWriter):
     """Forward upstream headers except its 100 response, which Px has already answered."""
 
-    def __init__(self, loop, transport):
-        super().__init__(loop, transport)
+    def __init__(self, loop, transport, *, on_loop=False):
+        super().__init__(loop, transport, on_loop=on_loop)
         self._dropping_continue = False
 
     def write(self, data):
@@ -224,8 +219,7 @@ class RequestBody:
     Handed to Curl.bridge() as the read source. Content-Length bodies are read
     lazily (exactly that many bytes) and chunked bodies are de-chunked lazily,
     with trailers consumed and read() returning b"" at the terminating chunk.
-    h11 does the framing. read() runs on mcurl's thread, never the event loop:
-    it never blocks: when the client has not sent more yet it returns None, which
+    h11 does the framing. In multi mode read() is nonblocking: when the client has not sent more yet it returns None, which
     pauses mcurl's upload, while one RECV_SIZE read runs on the loop and then
     resumes it. So a stalled client delays nothing else, only one chunk is held
     here (asyncio's StreamReader applies backpressure to the client socket) and
@@ -708,6 +702,16 @@ class ConnectionHandler:
 
     async def handle(self):
         "Main connection loop - handles keep-alive requests"
+        disconnected = None
+        if sys.platform == "darwin":
+            owner = asyncio.current_task()
+            disconnected = asyncio.create_task(self.writer.wait_closed())
+
+            def on_disconnect(_):
+                if disconnected is not None and owner is not None:
+                    owner.cancel()
+
+            disconnected.add_done_callback(on_disconnect)
         try:
             while True:
                 # Fresh h11 connection per request (avoids state machine conflicts
@@ -759,20 +763,27 @@ class ConnectionHandler:
                 # Check keep-alive
                 if self._close_after_response or not self._should_keep_alive(request_version, headers):
                     break
+        except asyncio.CancelledError:
+            if sys.platform == "darwin" and self.curl is not None:
+                await STATE.transfers.stop(self.curl)
+            raise
         except Exception as exc:
             easyhash = ""
             if self.curl is not None:
                 easyhash = self.curl.easyhash + ": "
-                # mcurl's lock can be held by a transfer waiting for this loop to read a body
-                await asyncio.to_thread(STATE.mcurl.stop, self.curl)
+                await STATE.transfers.stop(self.curl)
                 self.curl = None
             dprint(easyhash + "Connection error: " + str(exc))
         finally:
+            waiter = disconnected
+            disconnected = None
             try:
                 self.writer.close()
                 await self.writer.wait_closed()
             except Exception:
                 pass
+            if waiter is not None:
+                await asyncio.gather(waiter, return_exceptions=True)
 
     @staticmethod
     def _should_keep_alive(request_version, headers):
@@ -1170,7 +1181,7 @@ class ConnectionHandler:
             ret = self.curl.set_proxy(proxy=server, port=port, noproxy=noproxy_hosts)
             if not ret:
                 self._send_error(401, f"Proxy server authentication failed: {server}:{port}")
-                await asyncio.to_thread(STATE.mcurl.remove, self.curl)
+                await STATE.transfers.remove(self.curl)
                 return
 
             proxy_key = f"{server}:{port}"
@@ -1197,8 +1208,9 @@ class ConnectionHandler:
         if not self.curl.is_connect:
             loop = asyncio.get_event_loop()
             body_reader = body if body is not None else RequestBody()
-            response_writer = BridgeWriter(loop, self.transport)
-            header_writer = HeaderBridgeWriter(loop, self.transport)
+            on_loop = sys.platform == "darwin" and not self.curl.is_easy
+            response_writer = BridgeWriter(loop, self.transport, on_loop=on_loop)
+            header_writer = HeaderBridgeWriter(loop, self.transport, on_loop=on_loop)
             self.curl.bridge(body_reader, response_writer, header_writer)
 
             # Support NTLM auth from http client in auth=NONE mode with upstream proxy or DIRECT
@@ -1228,9 +1240,8 @@ class ConnectionHandler:
                 # thread, so a stalled client delays nobody else)
                 body_reader.blocking = True
 
-        # Execute via thread pool (mcurl.do is blocking)
         try:
-            success = await asyncio.to_thread(STATE.mcurl.do, self.curl)
+            success = await STATE.transfers.do(self.curl)
         finally:
             if proxy_resolve is not None:
                 # CURLOPT_RESOLVE retains the slist pointer, so clear it before
@@ -1258,7 +1269,7 @@ class ConnectionHandler:
             await self._handle_connect_tunnel(target, h11_trailing=self._recv_buf)
             self._recv_buf = b""  # Consumed by tunnel
 
-        await asyncio.to_thread(STATE.mcurl.remove, self.curl)
+        await STATE.transfers.remove(self.curl)
 
     def _uses_conn_auth(self, headers):
         "True if this client connection uses NTLM/Negotiate server auth (sticky)"
@@ -1414,6 +1425,8 @@ class ConnectionHandler:
                     await done_future
                 except asyncio.CancelledError:
                     relay._close()
+                    if sys.platform == "darwin":
+                        raise
         finally:
             curl_sock.close()
             if sys.platform != "win32":

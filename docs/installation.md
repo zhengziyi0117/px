@@ -31,6 +31,9 @@ and [Scoop](https://scoop.sh) can also be used:
     winget install genotrance.px
     scoop install px
 
+The macOS trial branch pins pymcurl to 8.23.0.4 because its socket driver
+uses that version's transfer-completion and authentication internals.
+
 ## Offline install via wheels
 
 The whole point of Px is to help tools get through a typical corporate proxy.

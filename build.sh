@@ -227,7 +227,7 @@ setup_manylinux() {
 # Install pymcurl from the PyPI release only: never from the wheels directory
 # or the uv cache, where a stale wheel with the same version label can hide
 install_released_pymcurl() {
-    uv pip install --no-cache --reinstall-package pymcurl "pymcurl>=$PYMCURL_MIN"
+    uv pip install --no-cache --reinstall-package pymcurl "pymcurl>=$PYMCURL_MIN" "pymcurl==$PYMCURL_MIN; sys_platform == 'darwin'"
 }
 
 build_binary() {

@@ -2,6 +2,12 @@
 
 ---
 
+## Unreleased (macOS fork)
+
+### Bug fixes
+
+- On macOS, slow HTTP responses and pending CONNECT handshakes leave routing threads available for new requests.
+
 ## v0.13.2 — 2026-11-18
 
 ### New features

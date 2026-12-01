@@ -120,7 +120,7 @@ Px requires pymcurl 8.23.0.4 or newer.
 | Flag | Env var | INI key | Default | Description |
 |------|---------|---------|---------|-------------|
 | `--workers=N` | `PX_WORKERS` | `settings:workers` | `1` | Number of worker processes |
-| `--threads=N` | `PX_THREADS` | `settings:threads` | `32` | Thread pool size for upstream connections |
+| `--threads=N` | `PX_THREADS` | `settings:threads` | `32` | Thread pool size. On macOS this limits the routing executor and the separate easy-transfer pool individually |
 | `--idle=N` | `PX_IDLE` | `settings:idle` | `30` | Inactivity timeout for CONNECT tunnels and plain-HTTP transfers (seconds) |
 | `--socktimeout=N` | `PX_SOCKTIMEOUT` | `settings:socktimeout` | `20` | Connection timeout (seconds) |
 | `--authretry=N` | `PX_AUTHRETRY` | `settings:authretry` | `600` | Float number of seconds (fractions allowed) before re-probing an upstream proxy blocked by repeated 407s; for example, `--authretry=300` retries every 5 minutes; one probe is allowed per interval and other requests are refused until it succeeds; `0` disables retrying |

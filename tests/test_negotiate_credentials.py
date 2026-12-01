@@ -84,10 +84,11 @@ def _handle(direct=False, resp=503, errstr="", proxy=PROXY):
         c.resp, c.errstr = resp, errstr
         return False
 
-    fake_mcurl = unittest.mock.Mock(do=do)
+    transfers = unittest.mock.AsyncMock()
+    transfers.do.side_effect = do
     with (
         unittest.mock.patch.object(handler.mcurl, "Curl", lambda *a, **k: curl),
-        unittest.mock.patch.object(STATE, "mcurl", fake_mcurl, create=True),
+        unittest.mock.patch.object(STATE, "transfers", transfers),
         unittest.mock.patch.object(STATE, "wproxy", unittest.mock.Mock(noproxy_hosts_str=""), create=True),
         unittest.mock.patch.object(STATE, "client_auth", ()),
     ):

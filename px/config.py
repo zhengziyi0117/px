@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from typing import TYPE_CHECKING
 
 from . import wproxy
 from .debug import Debug, dprint, missing_module_message, pprint
@@ -18,6 +19,9 @@ from .help import HELP
 
 if sys.platform == "win32":
     from . import windows
+
+if TYPE_CHECKING:
+    from .transfers import MacTransfers, ThreadedTransfers
 
 # Errors
 PxErrors = int
@@ -425,6 +429,7 @@ class State:
     krb_manager = None
     location = LOG_NONE
     mcurl = None
+    transfers: "MacTransfers | ThreadedTransfers | None" = None
     stdout = None
     wproxy = None
 

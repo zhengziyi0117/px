@@ -237,15 +237,17 @@ class _Transport:
 class _Writer:
     def __init__(self):
         self.transport = _Transport()
+        self.closed = asyncio.Event()
 
     def get_extra_info(self, _name):
         return ("127.0.0.1", 12345)
 
     def close(self):
         self.transport.closed = True
+        self.closed.set()
 
     async def wait_closed(self):
-        pass
+        await self.closed.wait()
 
 
 LATE_BODY = b"GET http://origin.test/late HTTP/1.1\r\nHost: origin.test\r\n\r\n"

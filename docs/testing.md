@@ -12,6 +12,7 @@ Tests live in `tests/`.
 | `fixtures.py` | Shared test fixtures — port allocation, Px server instances (launched with `--verbose`), auth parametrisation |
 | `helpers.py` | Utility functions — subprocess management (`run_px` launches Px with `--verbose`, `quit_px` stops it and, given its captured log `buffer`, prints Px's own verbose output when `--quit` fails), port checks, keyring setup |
 | `test_benchmark.py` | Concurrency benchmarks — HTTP/CONNECT throughput, thread count, memory at various concurrency levels (marked `benchmark`, run via `make benchmark`) |
+| `test_async_upstream.py` | On macOS, a second client opens and uses a tunnel while an HTTP response is pending with one routing thread. A client reset then closes the pending upstream on both event loops. |
 | `test_event_loop.py` | Event loop integration — verifies the selected asyncio or uvloop/winloop loop and basic server operation |
 | `test_config.py` | Configuration utility tests — `get_logfile`, `get_config_dir`, `get_host_ips`, defaults, save, install |
 | `test_large_data.py` | Large data transfer reliability — concurrent multi-MB GET/POST over HTTP and HTTPS with SHA-256 integrity verification (marked `largedata`, run via `make test-large-data`) |

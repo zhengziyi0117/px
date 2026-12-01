@@ -36,6 +36,7 @@ dependencies = [
     "netaddr",
     "psutil",
     "pymcurl>=8.23.0.4",
+    "pymcurl==8.23.0.4; sys_platform == 'darwin'",
     "pyspnego",
     "python-dotenv",
     "quickjs-ng>=0.17.0.2",

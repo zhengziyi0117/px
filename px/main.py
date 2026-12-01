@@ -18,6 +18,7 @@ import warnings
 from . import config, handler, wproxy
 from .config import STATE
 from .debug import Debug, dprint, pprint
+from .transfers import MacTransfers, ThreadedTransfers
 from .version import __version__
 
 if sys.platform == "win32":
@@ -195,21 +196,27 @@ async def start_server(listen, port, sock=None):
 
 async def run_async_servers(listen_addrs, port, socks=None):
     "Start async proxy servers for all listen addresses and run until stopped"
-    # Configure thread pool for blocking mcurl.do() calls
+    # Routing and DNS use the default executor on macOS.
     threads = STATE.config.getint("settings", "threads")
     loop = asyncio.get_event_loop()
     loop.set_default_executor(concurrent.futures.ThreadPoolExecutor(max_workers=threads))
 
-    servers = []
-    for i, listen in enumerate(listen_addrs):
-        if socks:
-            srv = await start_server(listen, port, sock=socks[i])
-        else:
-            srv = await start_server(listen, port)
-        servers.append(srv)
+    STATE.transfers = (
+        MacTransfers(STATE.mcurl, loop, threads) if sys.platform == "darwin" else ThreadedTransfers(STATE.mcurl)
+    )
+    try:
+        servers = []
+        for i, listen in enumerate(listen_addrs):
+            if socks:
+                srv = await start_server(listen, port, sock=socks[i])
+            else:
+                srv = await start_server(listen, port)
+            servers.append(srv)
 
-    # Serve forever on all listen addresses
-    await asyncio.gather(*[srv.serve_forever() for srv in servers])
+        # Serve forever on all listen addresses
+        await asyncio.gather(*[srv.serve_forever() for srv in servers])
+    finally:
+        STATE.transfers.close()
 
 
 ###
